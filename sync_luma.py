@@ -20,19 +20,27 @@ API_KEY = (os.environ.get("LUMA_API_KEY") or "").strip()
 BASE = "https://public-api.luma.com"
 IST = timezone(timedelta(hours=5, minutes=30))
 
-EVENTS = {
-    "founders": "evt-rTttpqVrd9fvFz1",
-    "tech": "evt-wNI2JgOwa6T51Y1",
-    "investors": "evt-P9Zsm7ZXZXKnUqp",
-}
-PASSES = {
-    "founders": ["Builder", "Builder+", "Navigator"],
-    "tech": ["Architect", "Scholar", "Navigator"],
-    "investors": ["Backer", "Backer+"],
-}
-TIERS = ["Super Early Bird", "Early Bird"]
-BOOTCAMP_CAP = 80
-REVIEW_DEADLINE = "2027-03-01T00:00:00+05:30"
+
+# ---------- The ONE '27 programmes (one dashboard tab each) ----------
+# event_id: the Luma event, if known. Programmes without one are found automatically
+# on the AIBoomi calendar by matching their name in a "ONE '27" event title.
+PROGRAMMES = [
+    {"id": "startup-weekend", "name": "Startup Weekend", "dates": "27–28 Feb",
+     "who": "Students, aspiring founders & young builders", "event_id": None, "match": ["startup weekend"]},
+    {"id": "developer-day", "name": "Developer Day", "dates": "1 Mar",
+     "who": "CTOs & technical leaders", "event_id": "evt-wNI2JgOwa6T51Y1", "match": ["developer day"]},
+    {"id": "early-stage-bootcamp", "name": "Early-Stage Bootcamp", "dates": "2–3 Mar",
+     "who": "Founders with $0–1M revenue", "event_id": "evt-rTttpqVrd9fvFz1",
+     "match": ["early-stage bootcamp", "early stage bootcamp"]},
+    {"id": "growth-bootcamp", "name": "Growth Bootcamp", "dates": "4–5 Mar",
+     "who": "Growth & scaled founders with $1M+ revenue", "event_id": None, "match": ["growth bootcamp"]},
+    {"id": "investor-experience", "name": "Investor Experience", "dates": "27 Feb – 5 Mar",
+     "who": "VCs, angels & investment teams", "event_id": "evt-P9Zsm7ZXZXKnUqp", "match": ["investor"]},
+    {"id": "one-social", "name": "ONE Social", "dates": "5 Mar",
+     "who": "A grand closing dinner for the entire ecosystem", "event_id": None, "match": ["one social"]},
+]
+EVENT_DATES = "27 Feb – 5 Mar 2027"
+REVIEW_DEADLINE = "2027-02-27T00:00:00+05:30"
 
 STATUS_MAP = {"approved": "approved", "going": "approved", "registered": "approved", "checked_in": "approved",
               "pending_approval": "pending", "pending": "pending", "requested": "pending",
@@ -284,98 +292,92 @@ def scramble(guest_id):
     return hashlib.sha256(f"one27:{guest_id}".encode()).hexdigest()[:16]
 
 
-SLUGS = {"one27-founders": "founders", "one27-tech": "tech", "one27-investors": "investors"}
+
+def is_one27(ev):
+    name = str(ev.get("name", "")).lower().replace("’", "'")
+    slug = str(ev.get("url", "")).rstrip("/").split("/")[-1].lower()
+    return "one '27" in name or "one 27" in name or slug.startswith("one27")
 
 
 def discover_events():
-    """Look up the three events on the calendar by their Luma link, so the ids are always right."""
-    found, cursor, pages = {}, None, 0
+    """Fill in Luma events for programmes that don't have one yet, by name, from the AIBoomi calendar."""
+    missing = [p for p in PROGRAMMES if not p["event_id"]]
+    if not missing:
+        return
+    found, cursor = 0, None
     try:
-        while pages < 30:
+        for _ in range(40):
             params = {"pagination_limit": 50}
             if cursor:
                 params["pagination_cursor"] = cursor
             page = get("/v1/calendar/list-events", params)
-            pages += 1
             for entry in page.get("entries", []):
                 ev = entry.get("event", entry)
-                slug = str(ev.get("url", "")).rstrip("/").split("/")[-1]
-                if slug in SLUGS:
-                    found[SLUGS[slug]] = ev.get("api_id") or ev.get("id")
-                    print(f"Found on calendar: {ev.get('name')} -> {found[SLUGS[slug]]}")
-            if not page.get("has_more") or len(found) == 3:
+                if not is_one27(ev):
+                    continue
+                name = str(ev.get("name", "")).lower().replace("’", "'")
+                for p in missing:
+                    if not p["event_id"] and any(m in name for m in p["match"]):
+                        p["event_id"] = ev.get("api_id") or ev.get("id")
+                        found += 1
+                        print(f"Found {p['name']} on the calendar")
+            if not page.get("has_more"):
                 break
             cursor = page.get("next_cursor")
     except urllib.error.HTTPError as e:
-        print(f"Note: couldn't list calendar events (HTTP {e.code}): {getattr(e, 'luma_message', '')}")
-    for aud, eid in found.items():
-        if eid:
-            EVENTS[aud] = eid
-    missing = [a for a in SLUGS.values() if a not in found]
-    if missing:
-        print(f"Note: not found on this calendar by link, using saved ids for: {', '.join(missing)}")
+        print(f"Note: couldn't list calendar events (HTTP {e.code})")
 
 
 def main():
     if not API_KEY:
         sys.exit("LUMA_API_KEY is not set.")
-    print(f"Key check: {len(API_KEY)} characters, looks like a full Luma key: {API_KEY.startswith(('secret-', 'luma_sk_')) and len(API_KEY) > 25}, "
-          f"only plain characters: {API_KEY.isascii() and ' ' not in API_KEY}")
     try:
-        me = get("/v1/user/get-self", {})
-        print("Luma accepted the key. Signed in as:", (me.get("user") or me).get("name", "(name hidden)"))
+        get("/v1/user/get-self", {})
     except urllib.error.HTTPError as e:
-        sys.exit(f"STOP: Luma rejected the key itself (HTTP {e.code}). The key is wrong, deleted, "
-                 "or the calendar has no active Luma Plus plan.")
+        sys.exit(f"STOP: Luma rejected the key (HTTP {e.code}).")
     discover_events()
-    for aud, event_id in EVENTS.items():
-        try:
-            get_with_event("/v1/event/get-guests", event_id, {"pagination_limit": 1})
-            print(f"Access OK: {aud} event ({event_id}), using '{EVENT_PARAM}'")
-        except urllib.error.HTTPError as e:
-            sys.exit(f"STOP: can't read guests for the {aud} event {event_id} (HTTP {e.code}). "
-                     f"Luma said: {getattr(e, 'luma_message', '')}")
+
     now = datetime.now(IST)
     today = now.date().isoformat()
-
     try:
         with open("state.json") as f:
             state = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         state = {}
     first_run = not state
-
-    passes = {}
-    for aud, names in PASSES.items():
-        for p in names:
-            for t in TIERS:
-                passes[(aud, p, t)] = Counter()
-    headcount = Counter()
-    apps_by_day = defaultdict(Counter)
-    answers = {aud: defaultdict(Counter) for aud in EVENTS}
-    email_type = {aud: Counter() for aud in EVENTS}
-    qinfo = {aud: defaultdict(Counter) for aud in EVENTS}
-    pending_ages, checked_in = [], Counter()
     new_state = {}
 
-    for aud, event_id in EVENTS.items():
-        raw_status, raw_ticket, seen = Counter(), Counter(), 0
-        for g in guests(event_id):
-            seen += 1
+    passes = {}                                   # (pid, pass, tier) -> Counter
+    headcount = Counter()
+    apps_by_day = defaultdict(Counter)            # day -> pid -> n
+    answers = {p["id"]: defaultdict(Counter) for p in PROGRAMMES}
+    email_type = {p["id"]: Counter() for p in PROGRAMMES}
+    pending_ages = defaultdict(list)
+    checked_in = Counter()
+
+    for prog in PROGRAMMES:
+        pid, event_id = prog["id"], prog["event_id"]
+        if not event_id:
+            continue
+        try:
+            guest_list = list(guests(event_id))
+        except urllib.error.HTTPError as e:
+            print(f"{prog['name']}: could not read guests (HTTP {e.code})")
+            prog["event_id"] = None
+            continue
+        print(f"{prog['name']}: {len(guest_list)} guests read")
+        for g in guest_list:
             raw = str(g.get("approval_status") or g.get("status") or "none").lower()
-            raw_status[raw] += 1
-            raw_ticket[(g.get("event_ticket") or {}).get("name") or "none"] += 1
             status = STATUS_MAP.get(raw)
             if not status:
                 continue
             pass_name, tier = split_ticket((g.get("event_ticket") or {}).get("name"))
-            key = (aud, pass_name, tier)
-            passes.setdefault(key, Counter())
-            passes[key][status] += 1
+            key = (pid, pass_name, tier)
+            passes.setdefault(key, Counter())[status] += 1
 
             reg = parse_time(g.get("registered_at") or g.get("created_at"))
             reg_day = reg.date().isoformat() if reg else today
-            apps_by_day[reg_day][aud] += 1
+            apps_by_day[reg_day][pid] += 1
 
             gid = scramble(g.get("api_id") or g.get("id") or json.dumps(g, sort_keys=True)[:200])
             old = state.get(gid, {})
@@ -384,124 +386,109 @@ def main():
                 decided = None if first_run else today
             if status in ("pending", "waitlist"):
                 decided = None
-            new_state[gid] = {"s": status, "r": reg_day, "d": decided}
+            new_state[gid] = {"s": status, "r": reg_day, "d": decided, "a": pid}
 
             if status == "pending" and reg:
-                pending_ages.append((now - reg).days)
+                pending_ages[pid].append((now - reg).days)
             if g.get("checked_in_at"):
-                checked_in[aud] += 1
+                checked_in[pid] += 1
+            if status != "approved":
+                continue
 
-            if status == "approved":
-                people = 1
-                if pass_name == "Backer+":
-                    for a in g.get("registration_answers") or []:
-                        label = (a.get("label") or "").lower()
-                        if ("teammate" in label or "colleague" in label) and answer_values(a):
-                            people += 1
-                    people = min(people, 3)
-                headcount[key] += people
-
-                email = (g.get("user_email") or g.get("email") or "").lower()
-                if "@" in email:
-                    domain = email.split("@", 1)[1]
-                    email_type[aud]["Personal email" if domain in PERSONAL_DOMAINS else "Work email"] += 1
+            people = 1
+            if pass_name.endswith("+") and "backer" in pass_name.lower():
                 for a in g.get("registration_answers") or []:
-                    label = question_label(a)
-                    raw = a.get("answer", a.get("value"))
-                    if isinstance(raw, dict):
-                        title = raw.get("job_title") or raw.get("title") or ""
-                        if title:
-                            answers[aud]["Seniority (from job title)"][seniority(str(title))] += 1
-                        continue
-                    if label and "title" in label.lower() and "job" in label.lower():
-                        for v in answer_values(a):
-                            answers[aud]["Seniority (from job title)"][seniority(v)] += 1
-                        continue
-                    for dim, v in transform(label, answer_values(a), now.year):
-                        answers[aud][dim][v] += 1
-            for a in g.get("registration_answers") or []:
-                qinfo[aud][question_label(a) or "(no label)"][type(a.get("answer", a.get("value"))).__name__] += 1
-        print(f"{aud}: {seen} guests read. Statuses: {dict(raw_status)}. Tickets: {dict(raw_ticket)}")
+                    label = (a.get("label") or "").lower()
+                    if ("teammate" in label or "colleague" in label) and answer_values(a):
+                        people += 1
+                people = min(people, 3)
+            headcount[key] += people
 
-    # Daily series from the first application to today
-    days = sorted(apps_by_day)
-    start = datetime.fromisoformat(days[0]).date() if days else now.date()
-    decisions = defaultdict(Counter)
-    decision_times = []
+            email = (g.get("user_email") or g.get("email") or "").lower()
+            if "@" in email:
+                email_type[pid]["Personal email" if email.split("@", 1)[1] in PERSONAL_DOMAINS else "Work email"] += 1
+            for a in g.get("registration_answers") or []:
+                label = question_label(a)
+                rawv = a.get("answer", a.get("value"))
+                if isinstance(rawv, dict):
+                    title = rawv.get("job_title") or rawv.get("title") or ""
+                    if title:
+                        answers[pid]["Seniority (from job title)"][seniority(str(title))] += 1
+                    continue
+                if label and "title" in label.lower() and "job" in label.lower():
+                    for v in answer_values(a):
+                        answers[pid]["Seniority (from job title)"][seniority(v)] += 1
+                    continue
+                for dim, v in transform(label, answer_values(a), now.year):
+                    answers[pid][dim][v] += 1
+
+    # Daily series: applications and decisions per programme
+    decisions = defaultdict(lambda: defaultdict(Counter))   # day -> kind -> pid
+    decision_times = defaultdict(list)
     for s in new_state.values():
         if s.get("d"):
-            decisions[s["d"]]["approved" if s["s"] == "approved" else "declined"] += 1
+            decisions[s["d"]]["approved" if s["s"] == "approved" else "declined"][s.get("a")] += 1
             try:
-                decision_times.append((datetime.fromisoformat(s["d"]) - datetime.fromisoformat(s["r"])).days)
+                decision_times[s.get("a")].append((datetime.fromisoformat(s["d"]) - datetime.fromisoformat(s["r"])).days)
             except ValueError:
                 pass
+    days = sorted(apps_by_day)
+    start = datetime.fromisoformat(days[0]).date() if days else now.date()
     daily, d = [], start
     while d <= now.date():
         k = d.isoformat()
-        daily.append({"date": k, "founders": apps_by_day[k]["founders"], "tech": apps_by_day[k]["tech"],
-                      "investors": apps_by_day[k]["investors"],
-                      "approved": decisions[k]["approved"], "declined": decisions[k]["declined"]})
+        daily.append({"date": k, "apps": dict(apps_by_day[k]),
+                      "approved": dict(decisions[k]["approved"]), "declined": dict(decisions[k]["declined"])})
         d += timedelta(days=1)
 
+    order = {p["id"]: i for i, p in enumerate(PROGRAMMES)}
     pass_rows = []
-    order = {a: i for i, a in enumerate(EVENTS)}
-    for (aud, p, t), c in sorted(passes.items(), key=lambda x: (order[x[0][0]], TIERS.index(x[0][2]) if x[0][2] in TIERS else 9,
-                                                                 PASSES[x[0][0]].index(x[0][1]) if x[0][1] in PASSES[x[0][0]] else 9)):
-        applied = sum(c.values())
-        row = {"audience": aud, "pass": p, "tier": t, "applied": applied,
-               "approved": c["approved"], "pending": c["pending"],
-               "waitlist": c["waitlist"], "declined": c["declined"]}
-        if p == "Backer+":
-            row["headcount_approved"] = headcount[(aud, p, t)]
-        if applied == 0:
-            row["upcoming"] = True
-        pass_rows.append(row)
+    for (pid, p, t), c in sorted(passes.items(), key=lambda x: (order.get(x[0][0], 99), x[0][2], x[0][1])):
+        pass_rows.append({"programme": pid, "pass": p, "tier": t, "applied": sum(c.values()),
+                          "approved": c["approved"], "pending": c["pending"], "waitlist": c["waitlist"],
+                          "declined": c["declined"], "headcount_approved": headcount[(pid, p, t)]})
 
+    dim_order = {k: i for i, k in enumerate(DIM_ORDER)}
     profile = {}
-    for aud in EVENTS:
-        dims = {}
-        print(f"{aud} registration questions (label: answer types):")
-        for label, types in qinfo[aud].items():
-            print(f"   - {label}: {dict(types)}")
-        for label, counts in answers[aud].items():
+    for prog in PROGRAMMES:
+        pid, dims = prog["id"], {}
+        for label, counts in answers[pid].items():
             total = sum(counts.values())
             if not total:
                 continue
             if len(counts) <= MAX_DISTINCT_ANSWERS:
                 dims[label] = counts.most_common()
             else:
-                # Typed answers (e.g. city): keep if the top answers cover most people
                 top = counts.most_common(12)
                 covered = sum(n for _, n in top)
                 if covered / total >= 0.6:
                     dims[label] = top + [("Other answers", total - covered)]
-                else:
-                    print(f"   (skipped '{label}': free-text answers, too varied to chart)")
-        if email_type[aud]:
-            dims["Work or personal email"] = email_type[aud].most_common()
-        order = {k: i for i, k in enumerate(DIM_ORDER)}
-        profile[aud] = dict(sorted(dims.items(), key=lambda kv: order.get(kv[0], 50)))
+        if email_type[pid]:
+            dims["Work or personal email"] = email_type[pid].most_common()
+        profile[pid] = dict(sorted(dims.items(), key=lambda kv: dim_order.get(kv[0], 50)))
+
+    def review_for(ages, times):
+        return {"oldest_pending_days": max(ages) if ages else None,
+                "avg_decision_days": round(sum(times) / len(times), 1) if times else None}
 
     out = {
         "generated_at": now.isoformat(timespec="seconds"),
-        "event": {"name": "AIBoomi ONE ’27", "bootcamp_cap": BOOTCAMP_CAP, "review_deadline": REVIEW_DEADLINE},
+        "event": {"name": "AIBoomi ONE ’27", "dates": EVENT_DATES, "review_deadline": REVIEW_DEADLINE},
+        "programmes": [{"id": p["id"], "name": p["name"], "dates": p["dates"], "who": p["who"],
+                        "live": bool(p["event_id"]), "checked_in": checked_in[p["id"]]} for p in PROGRAMMES],
         "passes": pass_rows,
         "daily": daily,
         "profile": profile,
-        "checked_in": dict(checked_in),
-        "review": {
-            "oldest_pending_days": max(pending_ages) if pending_ages else None,
-            "avg_decision_days": round(sum(decision_times) / len(decision_times), 1) if decision_times else None,
-        },
+        "review": {"all": review_for([a for v in pending_ages.values() for a in v],
+                                     [t for v in decision_times.values() for t in v]),
+                   **{p["id"]: review_for(pending_ages[p["id"]], decision_times[p["id"]]) for p in PROGRAMMES}},
     }
     with open("dashboard.json", "w") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
     with open("state.json", "w") as f:
         json.dump(new_state, f, separators=(",", ":"))
-
-    total = sum(r["applied"] for r in pass_rows)
-    approved = sum(r["approved"] for r in pass_rows)
-    print(f"Done: {total} applications, {approved} approved. Wrote dashboard.json")
+    live = [p["name"] for p in PROGRAMMES if p["event_id"]]
+    print(f"Done: {sum(r['applied'] for r in pass_rows)} applications across {len(live)} live programmes.")
 
 
 if __name__ == "__main__":
