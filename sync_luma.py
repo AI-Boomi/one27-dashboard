@@ -26,16 +26,19 @@ IST = timezone(timedelta(hours=5, minutes=30))
 # on the AIBoomi calendar by matching their name in a "ONE '27" event title.
 PROGRAMMES = [
     {"id": "startup-weekend", "name": "Startup Weekend", "dates": "27–28 Feb",
-     "who": "Students, aspiring founders & young builders", "event_id": None, "match": ["startup weekend"]},
+     "who": "Students, aspiring founders & young builders", "event_id": "evt-8QGVRg8B80f691Z", "match": ["startup weekend"],
+     "team": {"max": 2}},
     {"id": "developer-day", "name": "Developer Day", "dates": "1 Mar",
      "who": "CTOs & technical leaders", "event_id": "evt-wNI2JgOwa6T51Y1", "match": ["developer day"]},
     {"id": "early-stage-bootcamp", "name": "Early-Stage Bootcamp", "dates": "2–3 Mar",
      "who": "Founders with $0–1M revenue", "event_id": "evt-rTttpqVrd9fvFz1",
      "match": ["early-stage bootcamp", "early stage bootcamp"]},
     {"id": "growth-bootcamp", "name": "Growth Bootcamp", "dates": "4–5 Mar",
-     "who": "Growth & scaled founders with $1M+ revenue", "event_id": None, "match": ["growth bootcamp"]},
+     "who": "Growth & scaled founders with $1M+ revenue", "event_id": "evt-aGFxl5ZgDhCFdll", "match": ["growth bootcamp"],
+     "team": {"max": 2, "fixed": True}},
     {"id": "investor-experience", "name": "Investor Experience", "dates": "27 Feb – 5 Mar",
-     "who": "VCs, angels & investment teams", "event_id": "evt-P9Zsm7ZXZXKnUqp", "match": ["investor"]},
+     "who": "VCs, angels & investment teams", "event_id": "evt-P9Zsm7ZXZXKnUqp", "match": ["investor"],
+     "team": {"max": 3, "passes": ["backer+"]}},
     {"id": "one-social", "name": "ONE Social", "dates": "5 Mar",
      "who": "A grand closing dinner for the entire ecosystem", "event_id": None, "match": ["one social"]},
 ]
@@ -395,13 +398,18 @@ def main():
             if status != "approved":
                 continue
 
-            people = 1
-            if pass_name.endswith("+") and "backer" in pass_name.lower():
-                for a in g.get("registration_answers") or []:
-                    label = (a.get("label") or "").lower()
-                    if ("teammate" in label or "colleague" in label) and answer_values(a):
-                        people += 1
-                people = min(people, 3)
+            # Team passes: some passes cover more than one person
+            people, team = 1, prog.get("team")
+            if team and (not team.get("passes") or pass_name.lower() in team["passes"]):
+                if team.get("fixed"):
+                    people = team["max"]
+                else:
+                    for a in g.get("registration_answers") or []:
+                        label = (a.get("label") or "").lower()
+                        if any(w in label for w in ("teammate", "colleague", "co-founder", "cofounder", "team member", "partner's", "second")) \
+                                and answer_values(a) and answer_values(a)[0].lower() not in ("na", "n/a", "no", "none", "-", "solo"):
+                            people += 1
+                    people = min(people, team["max"])
             headcount[key] += people
 
             email = (g.get("user_email") or g.get("email") or "").lower()

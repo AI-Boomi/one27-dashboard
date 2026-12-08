@@ -336,7 +336,7 @@ function renderHero(){
   const extra = t.headcount - t.approved;
   $('#hero-sub').innerHTML = (p ? `<span class="prog-who">${esc(p.dates)}. ${esc(p.who)}.</span><br>` : '') +
     `From <b>${fmt(t.applied)}</b> applications. <b>${fmt(t.pending)}</b> more are waiting for review.` +
-    (extra > 0 ? ` With Backer+ teammates, that’s <b>${fmt(t.headcount)}</b> people approved.` : '');
+    (extra > 0 ? ` Counting team passes, that’s <b>${fmt(t.headcount)}</b> people approved.` : '');
   drawDots();
   const leg = ids.map(id => `<span><i class="sw" style="background:${col(id)}"></i>${esc(prog(id).name)} <b>${fmt(totals(passesIn([id])).approved)}</b></span>`).join('');
   $('#dot-legend').innerHTML = leg + `<span><i class="sw p"></i>Waiting for review <b>${fmt(t.pending)}</b></span>`;
@@ -446,9 +446,9 @@ function renderPasses(){
   const t = totals(passesIn(ids));
   body += `<tr class="total"><td>All passes</td><td></td><td>${fmt(t.applied)}</td><td>${fmt(t.approved)}</td><td>${fmt(t.pending)}</td><td>${fmt(t.waitlist)}</td><td>${fmt(t.declined)}</td><td>${pct(t.approved, t.approved + t.declined)}</td></tr></tbody>`;
   $('#pass-table').innerHTML = `<thead><tr><th>Pass</th><th>Tier</th><th>Applications</th><th>Approved</th><th>Pending</th><th>Waitlist</th><th>Declined</th><th>Approval rate</th></tr></thead>` + body;
-  const bp = passesIn(ids).filter(p => /backer\+/i.test(p.pass));
-  const regs = sum(bp, p => p.approved), heads = sum(bp, p => p.headcount_approved);
-  $('#pass-note').textContent = regs ? `Backer+ covers up to 3 people per registration: ${fmt(regs)} approved Backer+ registrations bring ${fmt(heads)} people.` : '';
+  const tp = passesIn(ids).filter(p => (p.headcount_approved || 0) > p.approved);
+  const regs = sum(tp, p => p.approved), heads = sum(tp, p => p.headcount_approved);
+  $('#pass-note').textContent = regs ? `Some passes cover a team (Startup Weekend up to 2, Growth Bootcamp 2 founders, Backer+ up to 3): ${fmt(regs)} approved team registrations bring ${fmt(heads)} people.` : '';
 }
 
 function renderReview(){
@@ -484,7 +484,7 @@ function renderProfile(){
     Object.keys(merged).filter(k => count[k] >= 2).forEach(k => dims[k] = Object.entries(merged[k]));
     const f = totals(passesIn(['early-stage-bootcamp', 'growth-bootcamp'].filter(id => ids.includes(id)))).headcount;
     const inv = totals(passesIn(['investor-experience'].filter(id => ids.includes(id)))).headcount;
-    if (f && inv) extra = `<div class="pcard"><h3>Founders per investor</h3><div class="kpi-val" style="font-size:52px">${(f / inv).toFixed(1)}<span style="font-size:26px;color:var(--muted)"> : 1</span></div><p class="note">${fmt(f)} approved bootcamp founders for ${fmt(inv)} approved investors, counting Backer+ teammates.</p></div>`;
+    if (f && inv) extra = `<div class="pcard"><h3>Founders per investor</h3><div class="kpi-val" style="font-size:52px">${(f / inv).toFixed(1)}<span style="font-size:26px;color:var(--muted)"> : 1</span></div><p class="note">${fmt(f)} approved bootcamp founders for ${fmt(inv)} approved investors, counting team passes.</p></div>`;
     $('#profile-lede').textContent = 'Approved attendees across all programmes. Breakdowns shown here are the questions asked on two or more programme forms.';
   } else {
     dims = P[current] || {};
